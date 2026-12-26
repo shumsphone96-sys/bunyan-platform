@@ -13,10 +13,23 @@ for(const schema of [false,true])test(`registration > staff login > approval > c
   let admin=await f.call('/club-admin',{cookie});assert.equal(admin.res.status,303);assert.equal(admin.res.headers.get('location'),'/club-admin/my-workspace');
   for(const route of ['/club-admin/my-workspace','/club-admin/content','/applications'])assert.equal((await f.call(route,{cookie})).res.status,200,route);
   for(const route of ['/club-admin/finance','/club-admin/backup.json'])assert.equal((await f.call(route,{cookie})).res.status,403,route);
+  const routes=[`/applications/${ap.id}/stage/approve`,`/club-admin/applications/${ap.id}/issue-card`,`/applications/${ap.id}/approve`];
+  for(const route of routes)assert.equal((await f.call(route,{method:'POST',body:{},cookie})).res.status,409,route);
+  const receipt={application_no:ap.application_no,phone:f.join.phone,payment_method:'bankak',currency:'SDG',amount:'30000',reference_no:'FIXTURE-RECEIPT'};
+  assert.equal((await f.call('/membership/payment',{method:'POST',body:receipt})).res.status,303);
+  const payment=f.sql.prepare('SELECT * FROM club_payment_submissions WHERE application_id=?').get(ap.id);
+  assert.equal(payment.status,'pending');
+  assert.equal((await f.call(routes[0],{method:'POST',body:{},cookie})).res.status,409);
+  const finance=f.staff('finance_manager');
+  assert.equal((await f.call(`/club-admin/payments/${payment.id}/review`,{method:'POST',cookie,body:{decision:'approved',months:'3'}})).res.status,403);
+  assert.equal((await f.call(`/club-admin/payments/${payment.id}/review`,{method:'POST',cookie:finance.cookie,body:{decision:'approved',months:'3'}})).res.status,303);
+  assert.equal(f.sql.prepare('SELECT status FROM club_payment_submissions WHERE id=?').get(payment.id).status,'approved');
   for(const route of [`/applications/${ap.id}/stage/approve`,`/club-admin/applications/${ap.id}/issue-card`,`/applications/${ap.id}/approve`])assert.equal((await f.call(route,{method:'POST',body:{},cookie})).res.status,303,route);
   assert.equal(f.sql.prepare('SELECT COUNT(*) c FROM members').get().c,1);
   const member=f.sql.prepare('SELECT * FROM members').get();assert.equal(member.application_id,ap.id);assert.equal(f.sql.prepare('SELECT member_id FROM applications').get().member_id,member.id);
   assert.match(member.qr_token,/^[0-9a-f]{32}$/);
+  const {firstTermExpiry}=await import('../membership-lifecycle.js');
+  assert.equal(member.membership_expires_at,firstTermExpiry(member.approved_at));
   r=await f.call('/member-card/'+member.qr_token);assert.equal(r.res.status,200);assert.ok(r.text.includes(member.member_no));assert.ok(!r.text.includes(f.join.phone));
   r=await f.call('/verify/'+member.qr_token);assert.equal(r.res.status,200);assert.ok(r.text.includes('صحيحة وسارية'));
   assert.equal(f.sql.prepare("SELECT COUNT(*) c FROM club_notifications WHERE event_type='membership_approved'").get().c,1);
@@ -73,3 +86,4 @@ test('draft news stays private while explicit published CMS content is shown',as
   assert.equal((await f.call('/club-admin/content/news',{method:'POST',cookie,body:{title:'Published fixture',body:'Fixture',status:'published'}})).res.status,303);
   assert.ok((await f.call('/news')).text.includes('Published fixture'));
 });
+
